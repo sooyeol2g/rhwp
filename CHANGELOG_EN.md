@@ -6,6 +6,128 @@ This document records the major changes of the rhwp project.
 
 ## [Unreleased]
 
+## [0.9.2] — Release preparation
+
+This release improves the layout of tables and text boxes after editing and reopening HWP and HWPX files. It also expands PDF import and export compatibility. See individual channels for publication status.
+
+### Layout and saved documents
+
+- Correct continuation and final rows in nested tables, the placement of objects inside cells, and the page placement of paragraphs after tables. Editing a cell preserves the order of multiple tables in the same paragraph, including the laboratory notebook case. [#9495](https://github.com/edwardkim/rhwp/pull/9495) · [#9910](https://github.com/edwardkim/rhwp/pull/9910) · [#9922](https://github.com/edwardkim/rhwp/pull/9922)
+- Preserve picture and object records when saving HWP. Retain saved lines, nested tables and merged cell layouts across HWPX saves. [#9304](https://github.com/edwardkim/rhwp/pull/9304) · [#9890](https://github.com/edwardkim/rhwp/pull/9890) · [#9923](https://github.com/edwardkim/rhwp/pull/9923)
+- Improve font selection, legacy symbols, equation frames, and chart axes and legends. [#9322](https://github.com/edwardkim/rhwp/pull/9322) · [#9444](https://github.com/edwardkim/rhwp/pull/9444) · [#9473](https://github.com/edwardkim/rhwp/pull/9473)
+- Fixed duplicate inline logos when rendering a partial paragraph. [#9929](https://github.com/edwardkim/rhwp/pull/9929)
+
+- Correct the positioning of stacked consonants and leading vowels in Tibetan and Myanmar text. Preserve saved lines in HWP5 paragraphs with tracked changes. [#9940](https://github.com/edwardkim/rhwp/pull/9940)
+
+### Studio and Native integration
+
+- Improve memo editing and printing, navigation between fields, multi-line selection, and editing and reopening hyperlinks next to pictures. Reapplying the same highlighting color removes it. Indentation preserves the distinction between newly entered lengths and copied formatting. [#9183](https://github.com/edwardkim/rhwp/pull/9183) · [#9380](https://github.com/edwardkim/rhwp/pull/9380) · [#9424](https://github.com/edwardkim/rhwp/pull/9424) · [#9447](https://github.com/edwardkim/rhwp/pull/9447) · [#9578](https://github.com/edwardkim/rhwp/pull/9578) · [#9821](https://github.com/edwardkim/rhwp/pull/9821)
+- Improve responsiveness during Korean IME composition and repeated deletion in the Windows reference editor. Extend shared Native editing and rendering APIs. The release includes the integration APIs and reference implementations. Downstream applications handle their own installers and signing. [#9616](https://github.com/edwardkim/rhwp/pull/9616) · [#9780](https://github.com/edwardkim/rhwp/pull/9780) · [#9863](https://github.com/edwardkim/rhwp/pull/9863)
+
+### PDF and developer onboarding
+
+- Handle start-point-only paths during import, retain editable text in boxed content, and improve source-page error reporting. [#9526](https://github.com/edwardkim/rhwp/pull/9526) · [#9761](https://github.com/edwardkim/rhwp/pull/9761) · [#9829](https://github.com/edwardkim/rhwp/pull/9829)
+- Improve Windows font discovery and subsetting for exported PDFs and retain more bookmarks, links, SVG pictures and parallel lines. The [PDF developer quick start](mydocs/manual/pdf_developer_onboarding_EN.md) covers the CLI, Rust, WASM and Studio examples and resource limits. [#9316](https://github.com/edwardkim/rhwp/pull/9316) · [#9737](https://github.com/edwardkim/rhwp/pull/9737) · [#9779](https://github.com/edwardkim/rhwp/pull/9779) · [#9787](https://github.com/edwardkim/rhwp/pull/9787) · [#9802](https://github.com/edwardkim/rhwp/pull/9802)
+
+### Packaging and validation
+
+- The product and browser extension candidates are version 0.9.2. The crates.io plan contains three new versions for the core, chart and document password crates, and reuses 11 previously published versions. The minimum Rust version is 1.93.1.
+- Run the Rust, Native Skia and frontend regressions on the final `devel` commit. The promotion PR and tag CI reuse successful results for the same tree. The release workflow exercises the CLI extracted from the distribution package. [#9941](https://github.com/edwardkim/rhwp/pull/9941)
+- Review validation can reuse verified baseline builds and retry an individual WASM capture worker after a timeout. [#9916](https://github.com/edwardkim/rhwp/pull/9916) · [#9925](https://github.com/edwardkim/rhwp/pull/9925)
+
+### Contributors
+
+We reviewed Git authors, co-authors and original PRs across 1,940 commits from v0.9.1 through `530bd909b27a5b50b1d3bd8b58697ae9d9d3d18c`. Thank you to 22 contributors and Dependabot.
+
+<!-- release-contributors:v0.9.2:start -->
+- @ArcSolver
+- @cozykbin
+- @donggyun112
+- @edwardkim
+- @emptinessform
+- @greenoceanplanet
+- @hyunmyungJaneLee
+- @jangster77
+- @JinHo-von-Choi
+- @johndoekim
+- @marsimon
+- @pblsketch
+- @planet6897
+- @postmelee
+- @puckqook
+- @Raphael-KR
+- @Rero0124
+- @semanticist21
+- @seo-rii
+- @seunghyeon1004
+- @sjpark-glitch
+- @turbobit
+<!-- release-contributors:v0.9.2:end -->
+
+[Contributor ledger](mydocs/tech/investigations/release-v0.9.2/contributor-ledger.json)
+
+## [0.9.1] — Release preparation
+
+This candidate improves table, paragraph, font and round-trip fidelity, clipboard handling, small-screen dialogs, Native host foundations and release validation. Publication remains channel-specific.
+
+### Layout, editing and round trips
+
+- Correct first-line, continuation and terminal fragments of nested tables; preserve cell pictures/shapes and the content that follows tables ([#8984](https://github.com/edwardkim/rhwp/pull/8984), [#9066](https://github.com/edwardkim/rhwp/pull/9066), [#9069](https://github.com/edwardkim/rhwp/pull/9069), [#9106](https://github.com/edwardkim/rhwp/pull/9106)).
+- Improve saved lines, empty paragraphs, headers/footers, master pages, equation symbols and actual font-program selection. Existing document differences remain; this is not a claim of complete typesetting fidelity ([#9074](https://github.com/edwardkim/rhwp/pull/9074), [#9083](https://github.com/edwardkim/rhwp/pull/9083), [#9096](https://github.com/edwardkim/rhwp/pull/9096), [#9106](https://github.com/edwardkim/rhwp/pull/9106)).
+- Preserve HTML table borders, vertical alignment and repeated saves; retain numbering/bullet character styles ([#9017](https://github.com/edwardkim/rhwp/pull/9017), [#9140](https://github.com/edwardkim/rhwp/pull/9140)).
+- Keep About and shared dialogs usable in small viewports and at higher zoom ([#9092](https://github.com/edwardkim/rhwp/pull/9092), [#9136](https://github.com/edwardkim/rhwp/pull/9136)).
+
+- Recollect host font requests only for the edited Canvas2D page when document, font and pagination state remain valid; preserve full discovery after other changes ([#9168](https://github.com/edwardkim/rhwp/pull/9168)).
+
+- Report automatic HWP download opening as complete after the initial page is painted, including font-preparation races ([#9170](https://github.com/edwardkim/rhwp/pull/9170)).
+
+- Preserve HWP3 picture ownership across saved page breaks and recover native font programs while preserving the original TTF/TTC preference ([#9157](https://github.com/edwardkim/rhwp/pull/9157)). Release preparation completed the full 18-document Native/fresh WASM protected verification.
+- Handle Chrome settings-channel closure during worker suspension without enabling badges or preview before settings are available.
+
+- Track pending document opens through completion, failure and replacement so startup blank/recovery work cannot supersede an immediate SDK load. Preserve first-page completion and cancellation behavior.
+
+### PDF, CLI, Native hosts and release tooling
+
+- Parse PDF ToUnicode range tokens and comments correctly. Existing PDF onboarding covers passwords, page selection, resource policies and Worker ownership ([#8922](https://github.com/edwardkim/rhwp/pull/8922)).
+- Extend picture/shape CLI editing and Native font diagnostics ([#9052](https://github.com/edwardkim/rhwp/pull/9052), [#9147](https://github.com/edwardkim/rhwp/pull/9147)).
+- Extend Qt/Flutter Native preview, tiles, multiple pages, cache and lifecycle foundations. Reference and experimental support, including platform validation limits, remains documented in the Native guides; a complete GPU editor on every platform is not promised ([#8809](https://github.com/edwardkim/rhwp/pull/8809), [#9132](https://github.com/edwardkim/rhwp/pull/9132)).
+- Remove PDF body debug output and correct qcms test pointers while retaining security detection rules ([#8884](https://github.com/edwardkim/rhwp/pull/8884)).
+- Pin the Ubuntu 24.04 baseline, check 26.04 compatibility, and separate Fuzz build/run with split code generation. The earlier runner shutdown was not proven to be OOM ([#9155](https://github.com/edwardkim/rhwp/pull/9155)).
+- Replace 13 deprecated Atomic calls while keeping Rust 1.93.1, resource caps, identifier exhaustion and memory ordering.
+
+### Packages and compatibility
+
+Product, npm, VS Code and browser-extension candidates use 0.9.1. Eight changed or dependency-updated crates receive new versions; six unchanged published crates are reused. Published versions remain immutable. The Rust MSRV remains 1.93.1. Publication and independent consumer results are verified in the delivery stage.
+
+### Contributors
+
+The audit covers **1,238 commits** from v0.9.0 through feature source `197ce19e99438c2cba452c654ae1af504dab85ec`, including Git authors, co-authors and original/integration PR evidence. Thank you to **19 people** and Dependabot. The local Atomic cleanup and release metadata are follow-ups by the maintainer already included below.
+
+<!-- release-contributors:v0.9.1:start -->
+- @Bongseop-Kim
+- @chrisryugj
+- @donggyun112
+- @edwardkim
+- @gitprogam
+- @hyunmyungJaneLee
+- @jangster77
+- @jeong-sik
+- @JinHeeWond
+- @JinHo-von-Choi
+- @johndoekim
+- @pblsketch
+- @planet6897
+- @postmelee
+- @puckqook
+- @sacru2red
+- @semanticist21
+- @seo-rii
+- @signspark
+<!-- release-contributors:v0.9.1:end -->
+
+Bot: @dependabot[bot]. See the [public ledger](mydocs/tech/investigations/release-v0.9.1/contributor-ledger.json) for credit evidence and identity decisions.
+
+
 ## [0.9.0]
 
 This release introduces PDF import into editable documents, Rust/CLI consumption contracts, and accumulated editing, layout and serialization improvements. See the [GitHub Release](https://github.com/edwardkim/rhwp/releases/tag/v0.9.0) for publication time and distribution artifacts.

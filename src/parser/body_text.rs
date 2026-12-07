@@ -93,6 +93,7 @@ pub(super) fn parse_section_with_previous(
     previous: &mut [Section],
 ) -> Result<Section, BodyTextError> {
     let records = Record::read_all(data).map_err(|e| BodyTextError::RecordError(e.to_string()))?;
+    super::shadow_margin_scope::bind_records(&records);
     drawing_text_structure::validate(&records)?;
 
     // 본문 뒤 level 1 LIST_HEADER/MEMO_LIST는 독립된 저장 범위다.
@@ -388,6 +389,29 @@ const UNPAIRED_SURROGATE_CHAR: char = '\u{25A1}';
 
 thread_local! {
     static HWP5_SECTION_DEPTH: std::cell::Cell<u32> = const { std::cell::Cell::new(0) };
+    static RHWP_LINE_SEG_TAGS: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+/// 이 구역의 `PARA_LINE_SEG` tag bit 31 을 rhwp 합성 줄 표지로 읽는 범위(#8939).
+///
+/// rhwp 저장 표지(`model::line_seg_tags`)가 이 구역 바이트를 인증할 때만 연다. 그 밖의
+/// 구역에서 bit 31 은 한/글이 저장 줄에 싣는 「구현 편의 property」이며 IR 의 합성 표지가
+/// 아니므로 `parse_paragraph` 가 지운다. 범위는 Drop 으로 닫혀 오류 전파에도 새지 않는다.
+pub(crate) struct RhwpLineSegTagScope {
+    previous: bool,
+}
+
+impl RhwpLineSegTagScope {
+    pub(crate) fn enter() -> Self {
+        let previous = RHWP_LINE_SEG_TAGS.with(|flag| flag.replace(true));
+        Self { previous }
+    }
+}
+
+impl Drop for RhwpLineSegTagScope {
+    fn drop(&mut self) {
+        RHWP_LINE_SEG_TAGS.with(|flag| flag.set(self.previous));
+    }
 }
 
 /// `parse_paragraph` 진입 시 재귀 깊이를 +1 하고 이탈(Drop, 오류 전파·조기 반환 포함) 시
@@ -469,6 +493,12 @@ pub fn parse_paragraph(records: &[Record]) -> Result<Paragraph, BodyTextError> {
             }
             tags::HWPTAG_PARA_LINE_SEG => {
                 para.line_segs = parse_para_line_seg(&record.data);
+                if !RHWP_LINE_SEG_TAGS.with(std::cell::Cell::get) {
+                    // 한/글 저장 줄의 bit 31 은 rhwp 합성 표지가 아니다(#8939).
+                    for seg in &mut para.line_segs {
+                        seg.tag &= !LineSeg::TAG_IMPLEMENTATION_PROPERTY;
+                    }
+                }
             }
             tags::HWPTAG_PARA_RANGE_TAG => {
                 para.range_tags = parse_para_range_tag(&record.data);
@@ -483,44 +513,19 @@ pub fn parse_paragraph(records: &[Record]) -> Result<Paragraph, BodyTextError> {
                 let ctrl_records = &records[ctrl_start..i];
                 let mut control = parse_ctrl_header(ctrl_records);
 
-                // CTRL_DATA 레코드 추출 (라운드트립 보존용)
-                // 중첩 CTRL_HEADER 이전까지만 검색하여 내부 컨트롤의 CTRL_DATA 혼입 방지
-                //
-                // SectionDef는 바탕쪽 같은 중첩 raw record를 extra_child_records에도 보존하므로,
-                // 다음 중첩 CTRL_HEADER 전의 직접 자식만 문단 control 슬롯의 canonical owner로
-                // 삼는다. 다른 control은 Picture/Shape처럼 CTRL_DATA가 더 깊은 level에 올 수
-                // 있어 기존 탐색 계약을 유지한다.
-                let ctrl_data_record = if matches!(control, Control::SectionDef(_)) {
-                    section_def_ctrl_data_index(&ctrl_records[1..], ctrl_records[0].level)
-                        .map(|index| &ctrl_records[index + 1])
-                } else if matches!(control, Control::Shape(_)) {
-                    // [#8225] 그리기 개체는 CTRL_HEADER 바로 아래나 맨 위 SHAPE_COMPONENT 바로 아래의
-                    // CTRL_DATA 만 이 컨트롤의 것이다. 묶음 안 자식 도형의 CTRL_DATA 는 그 자식이
-                    // `ShapeComponentAttr.ctrl_data` 로 갖는다 — 여기서 가져가면 저장 때 두 번 쓰인다.
-                    let max_level = ctrl_records[0].level + 2;
-                    ctrl_records[1..]
-                        .iter()
-                        .take_while(|r| r.tag_id != tags::HWPTAG_CTRL_HEADER)
-                        .find(|r| r.tag_id == tags::HWPTAG_CTRL_DATA && r.level <= max_level)
-                } else {
-                    ctrl_records[1..]
+                let ctrl_data = match &mut control {
+                    Control::Shape(shape) => drawing_ctrl_data(ctrl_records, shape.common_mut()),
+                    Control::Picture(pic) => drawing_ctrl_data(ctrl_records, &mut pic.common),
+                    Control::SectionDef(_) => {
+                        section_def_ctrl_data_index(&ctrl_records[1..], record.level)
+                            .map(|index| ctrl_records[index + 1].data.clone())
+                    }
+                    _ => ctrl_records[1..]
                         .iter()
                         .take_while(|r| r.tag_id != tags::HWPTAG_CTRL_HEADER)
                         .find(|r| r.tag_id == tags::HWPTAG_CTRL_DATA)
+                        .map(|r| r.data.clone()),
                 };
-                let ctrl_data = ctrl_data_record.map(|r| r.data.clone());
-
-                // 첫 글자 장식 방식은 그리기 개체 CTRL_DATA의 파라미터 셋에 있다(HWPX dropcapstyle).
-                if let Some(style) = ctrl_data
-                    .as_deref()
-                    .and_then(crate::model::shape::DropCapStyle::from_hwp5_ctrl_data)
-                {
-                    match &mut control {
-                        Control::Shape(shape) => shape.common_mut().drop_cap_style = style,
-                        Control::Picture(picture) => picture.common.drop_cap_style = style,
-                        _ => {}
-                    }
-                }
 
                 // CTRL_DATA에서 필드 이름 추출 → Field.ctrl_data_name에 설정
                 if let Control::Field(ref mut field) = control {
@@ -550,6 +555,44 @@ pub fn parse_paragraph(records: &[Record]) -> Result<Paragraph, BodyTextError> {
 
     para.import_markpen_range_tags();
     Ok(para)
+}
+
+/// 그림 헤더와 구성 요소에 같은 ParameterSet이 있어도 각 소유자의 레코드를 보존한다.
+fn drawing_ctrl_data(
+    records: &[Record],
+    common: &mut crate::model::shape::CommonObjAttr,
+) -> Option<Vec<u8>> {
+    use crate::model::shape::DropCapStyle;
+
+    fn direct_data(owner: &[Record]) -> Option<&[u8]> {
+        let (parent, descendants) = owner.split_first()?;
+        descendants
+            .iter()
+            .take_while(|r| r.level > parent.level)
+            .find(|r| r.level == parent.level + 1 && r.tag_id == tags::HWPTAG_CTRL_DATA)
+            .map(|r| r.data.as_slice())
+    }
+
+    let header = direct_data(records);
+    let component = records
+        .iter()
+        .position(|r| {
+            r.level == records[0].level + 1
+                && matches!(
+                    r.tag_id,
+                    tags::HWPTAG_SHAPE_COMPONENT | tags::HWPTAG_SHAPE_COMPONENT_CONTAINER
+                )
+        })
+        .and_then(|i| direct_data(&records[i..]));
+    common.hwp5_header_ctrl_data = header.map(Box::from);
+    if let Some(style) = [header, component]
+        .into_iter()
+        .flatten()
+        .find_map(DropCapStyle::from_hwp5_ctrl_data)
+    {
+        common.drop_cap_style = style;
+    }
+    component.map(<[u8]>::to_vec)
 }
 
 /// PARA_HEADER 바이너리 데이터 파싱
@@ -626,7 +669,7 @@ fn parse_para_text(data: &[u8]) -> ParaTextParts {
     // text 문자열 내 문자 수 (바이트가 아닌 char 카운트)
     let mut char_count: usize = 0;
     // 현재 열린 필드 범위 스택 (중첩 필드 지원)
-    let mut field_stack: Vec<(usize, usize)> = Vec::new(); // (start_char_idx, control_idx)
+    let mut field_stack: Vec<(usize, usize, u32)> = Vec::new(); // (start_char_idx, control_idx, 종류)
 
     while pos + 1 < data.len() {
         let code_unit_pos = (pos / 2) as u32; // UTF-16 코드 유닛 인덱스
@@ -706,11 +749,13 @@ fn parse_para_text(data: &[u8]) -> ParaTextParts {
             // 확장/인라인 컨트롤 문자: 8 code unit = 16바이트
             if ch == 0x0003 {
                 // FIELD_BEGIN: 확장 컨트롤 → controls[]에 대응
-                field_stack.push((char_count, ctrl_idx));
+                field_stack.push((char_count, ctrl_idx, field_marker_kind(data, pos)));
                 ctrl_idx += 1;
             } else if ch == 0x0004 {
                 // FIELD_END: 인라인 컨트롤 → controls[]에 대응하지 않음
-                if let Some((start_idx, field_ctrl_idx)) = field_stack.pop() {
+                let kind = field_marker_kind(data, pos);
+                let open = open_field_for_end(&field_stack, |&(_, _, begin)| begin == kind);
+                if let Some((start_idx, field_ctrl_idx, _)) = open.map(|i| field_stack.remove(i)) {
                     // HWP5 는 인라인 개체도 char_count 를 전진시키므로(8유닛 슬롯)
                     // 텍스트 축 0길이가 곧 "안쪽이 비었다"를 뜻한다 — 별도 보정 불필요.
                     field_ranges.push(FieldRange {
@@ -878,6 +923,30 @@ fn parse_para_text(data: &[u8]) -> ParaTextParts {
 ///   inline: 4-9, 19-20
 fn is_extended_only_ctrl_char(ch: u16) -> bool {
     matches!(ch, 1..=3 | 11..=12 | 14..=18 | 21..=23)
+}
+
+/// 필드 시작·끝 표식이 싣는 필드 종류(ctrl id의 낮은 3바이트).
+///
+/// 끝 표식의 넷째 바이트는 시작 표식과 다를 수 있어(한컴 메모 끝 `65 6d 25 00`)
+/// 낮은 3바이트로 견준다.
+fn field_marker_kind(data: &[u8], pos: usize) -> u32 {
+    match data.get(pos + 2..pos + 5) {
+        Some(&[a, b, c]) => u32::from_le_bytes([a, b, c, 0]),
+        _ => 0,
+    }
+}
+
+/// 필드 끝이 닫는 열린 필드의 스택 자리.
+///
+/// 맨 위 필드가 끝과 맞지 않고 그 아래에 맞는 필드가 있을 때만 그 필드를 닫는다.
+/// 엇갈린 두 필드(하이퍼링크 1..3, 메모 2..4)의 끝을 서로 바꿔 갖지 않게 한다.
+/// 맞는 필드가 없으면 지금처럼 맨 위 필드를 닫는다.
+pub(crate) fn open_field_for_end<T>(stack: &[T], closes: impl Fn(&T) -> bool) -> Option<usize> {
+    let top = stack.len().checked_sub(1)?;
+    if closes(&stack[top]) {
+        return Some(top);
+    }
+    Some(stack.iter().rposition(closes).unwrap_or(top))
 }
 
 /// 16바이트 컨트롤 문자 여부 (8 code unit 차지)
@@ -1052,6 +1121,9 @@ fn section_def_ctrl_data_index(child_records: &[Record], ctrl_level: u16) -> Opt
 /// ctrl_data: CTRL_HEADER의 ctrl_id 이후 데이터
 /// child_records: 자식 레코드 (CTRL_DATA, PAGE_DEF, FOOTNOTE_SHAPE, PAGE_BORDER_FILL, raw 중첩)
 /// ctrl_level: SectionDef CTRL_HEADER의 record level
+/// 구역 정의 추가 바이트(`SectionDef::raw_ctrl_extra`) 안 메모 모양 번호의 자리.
+pub(crate) const MEMO_SHAPE_ID_AT: usize = 6;
+
 fn parse_section_def(ctrl_data: &[u8], child_records: &[Record], ctrl_level: u16) -> SectionDef {
     let mut sd = SectionDef::default();
     let mut r = ByteReader::new(ctrl_data);
@@ -1072,6 +1144,14 @@ fn parse_section_def(ctrl_data: &[u8], child_records: &[Record], ctrl_level: u16
     if ctrl_data.len() > consumed {
         sd.raw_ctrl_extra = ctrl_data[consumed..].to_vec();
     }
+    // 원본 추가 바이트의 7·8번째(u16)는 메모 모양 번호다(1부터, 0은 기본). 한컴 12.30에서 메모 모양을
+    // 새 구역으로 적용한 HWP와 같은 문서의 HWPX `secPr@memoShapeIDRef`로 확인했다.
+    if let Some(id) = sd
+        .raw_ctrl_extra
+        .get(MEMO_SHAPE_ID_AT..MEMO_SHAPE_ID_AT + 2)
+    {
+        sd.memo_shape_id = u16::from_le_bytes([id[0], id[1]]);
+    }
 
     // 숨기기 플래그 (flags에서 추출)
     // HWP 5.0 spec table 119: bit 0..5 are first-page hide flags.
@@ -1084,7 +1164,8 @@ fn parse_section_def(ctrl_data: &[u8], child_records: &[Record], ctrl_level: u16
     sd.first_page_border = sd.flags & 0x0100 != 0;
     sd.first_page_fill = sd.flags & 0x0200 != 0;
     sd.hide_empty_line = sd.flags & 0x00080000 != 0; // bit 19: 빈 줄 감추기
-    sd.page_num_type = ((sd.flags >> 20) & 0x03) as u8; // bit 20-21: 쪽 번호 종류 (0=이어서, 1=홀수, 2=짝수)
+                                                     // bit 20-21: 쪽 번호 종류 (0=이어서, 1=짝수, 2=홀수)
+    sd.page_num_type = crate::model::document::hwp_page_num_type(((sd.flags >> 20) & 0x03) as u8);
 
     // 자식 레코드에서 PAGE_DEF, FOOTNOTE_SHAPE, PAGE_BORDER_FILL 파싱
     let mut footnote_count = 0u32;
@@ -1209,13 +1290,18 @@ fn parse_master_pages_from_raw(raw_records: &[RawRecord], section_flags: u32) ->
             continue;
         }
 
-        // 확장 플래그 (byte 18-19, 표 139 이후)
+        // 확장 플래그 (byte 18-19, 표 139 이후). 한컴 12.30 저장본에서 기본 바탕쪽은 0, 구역 마지막 쪽은 3,
+        // 구역 안 n째 쪽은 n + 3이다.
         let ext_flags = r.read_u16().unwrap_or(0);
+        // 바탕쪽 속성 (byte 22-25). 한컴 12.30 저장본에서 bit 0은 기존 바탕쪽과 겹치게 하기,
+        // bit 1은 인쇄할 때 바탕쪽 맨 위로 보내기다.
+        let _ = r.read_u16();
+        let master_attr = r.read_u32().unwrap_or(0);
 
         // Task #347: ext_flags 비트로 확장 여부 판별 (bit 1) — 휴리스틱(같은 apply_to 중복)
         // 단독으로는 ext_flags=0x03 같은 케이스(첫 등록 + 확장 표시)를 놓침.
         // 비트 + 휴리스틱 OR 조합으로 보강.
-        let overlap = ext_flags & 0x01 != 0;
+        let overlap = master_attr & 0x01 != 0;
         let is_extension = (ext_flags & 0x02 != 0)
             || master_pages
                 .iter()
@@ -1244,13 +1330,16 @@ fn parse_master_pages_from_raw(raw_records: &[RawRecord], section_flags: u32) ->
         // 한컴 정답지가 대체임을 보인다 — `pdf/exam_science-2022.pdf` 4쪽의 바탕쪽 글자는
         // `32 32`·`* 확인 사항` 뿐이고 기본 짝수 바탕쪽의 `31` 이 없다. 종전 rhwp 는 두 겹을
         // 그려 `['31','32']` 와 `['32','32', …]` 가 18.0 x 15.3px 겹쳤다.
+        //
+        // 그 overlap 비트로 본 것은 종류 값(구역 마지막 쪽 3)의 bit 0이었다. 겹치게 하기는 byte 22의
+        // bit 0에 있다(한컴 12.30 저장본: 겹치게 하기를 고른 마지막 쪽 바탕쪽만 1).
         master_pages.push(MasterPage {
             apply_to,
             is_extension,
             overlap,
-            replace_base: is_extension,
+            replace_base: is_extension && !overlap,
             ext_flags,
-            page_front: false, // HWP5 바이너리 바탕쪽엔 pageFront 개념 없음
+            page_front: master_attr & 0x02 != 0,
             text_direction: 0, // HWP5 바이너리 바탕쪽엔 textDirection 개념 없음
             paragraphs,
             text_width,
@@ -1271,13 +1360,22 @@ fn master_page_apply_to(
     list_header_count: usize,
     master_page_index: usize,
 ) -> Option<HeaderFooterApply> {
-    const MASTER_PAGE_FLAGS_MASK: u32 = 0xe000_0000;
-    const HANCOM_SINGLE_ODD_MASTER_PAGE_FLAGS: u32 = 0x8000_0000;
-
-    (list_header_count == 1
-        && master_page_index == 0
-        && section_flags & MASTER_PAGE_FLAGS_MASK == HANCOM_SINGLE_ODD_MASTER_PAGE_FLAGS)
-        .then_some(HeaderFooterApply::Odd)
+    // 한컴은 구역 정의 속성 bit 29·30·31에 양 쪽·짝수 쪽·홀수 쪽 바탕쪽이 있는지 적고, 기본 바탕쪽
+    // 목록을 그 차례로 저장한다(한컴 12.30 저장본: 양 쪽 0x20000000, 양 쪽+홀수 쪽 0xa0000000,
+    // 짝수 쪽+홀수 쪽 0xc0000000, 셋 0xe0000000, 짝수 쪽 0x40000000). 한컴 2020이 HWPX의 희소 홀수 쪽
+    // 바탕쪽을 HWP5로 저장한 0x80000000 목록 하나도 같은 규칙이다. 비트 수와 목록 수가 다르면 차례로 정한다.
+    let kinds: Vec<HeaderFooterApply> = [
+        (29, HeaderFooterApply::Both),
+        (30, HeaderFooterApply::Even),
+        (31, HeaderFooterApply::Odd),
+    ]
+    .into_iter()
+    .filter(|(bit, _)| section_flags & (1 << bit) != 0)
+    .map(|(_, kind)| kind)
+    .collect();
+    (kinds.len() == list_header_count)
+        .then(|| kinds.get(master_page_index).copied())
+        .flatten()
 }
 
 /// 단 정의 파싱 ('cold' 컨트롤)
@@ -1308,7 +1406,13 @@ fn parse_column_def_ctrl(ctrl_data: &[u8]) -> ColumnDef {
     cd.same_width = attr & (1 << 12) != 0;
 
     // hwplib 기준: same_width 여부에 따라 바이트 순서가 다름
-    if !cd.same_width && cd.column_count > 1 {
+    // [#8406] 1단이어도 bit 12 가 꺼져 있으면 너비·간격 쌍 배치다. 한/글 2010 저장본의 1단
+    // 단 정의(samples/issue5057/21484591-gimcheon-sewage-ordinance.hwp 3구역, 14바이트,
+    // w=32768 g=0)가 그렇고, 한/글은 bit 12 를 끈 1단 레코드를 쌍으로 읽는다(쌍 없이 저장하면
+    // 단 너비 0 으로 글자마다 줄을 바꾼다).
+    // 이전 rhwp는 1단에서 bit 12가 꺼져 있어도 간격과 구분선을 12바이트 배치로 저장했다.
+    let legacy_single_column = cd.column_count == 1 && ctrl_data.len() == 12;
+    if !cd.same_width && cd.column_count > 0 && !legacy_single_column {
         // same_width=false: [attr2(2)] [col0_width(2) col0_gap(2)] [col1_width(2) col1_gap(2)] ...
         // 너비/간격 값은 비례값 (합계=32768), 절대 HWPUNIT이 아님
         let _attr2 = r.read_u16().unwrap_or(0);

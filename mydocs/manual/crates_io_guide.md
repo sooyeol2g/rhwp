@@ -2,10 +2,29 @@
 kind: guide
 status: active
 canonical: mydocs/manual/publish_guide.md
-last_verified: 2026-11-08
+last_verified: 2026-12-06
 ---
 
 # crates.io 소비 계약과 초회 수동 게시
+
+## 0.9.2 준비
+
+0.9.2의 최소 Rust 버전은 1.93.1이다. [0.9.1 배포 결과](../report/release_0_9_1_execution_report.md)에
+직전 14개 공개 아카이브의 출처와 소비 검증을 기록했다.
+
+| 새 게시 후보 | 버전 | 변경 |
+| --- | --- | --- |
+| rhwp-ooxml-chart | 0.1.2 | 범례·값축과 글자 배치 보정 |
+| rhwp-password-crypto | 0.1.1 | 문서 암호 처리 보정 |
+| rhwp | 0.9.2 | 두 내부 크레이트와 함께 제품 버전 갱신 |
+
+나머지 11개는 공개 아카이브를 재사용한다. [패키지 정책](../../packaging/crates-io/source-policy.json)의
+`published_origin`에는 기존 아카이브의 소스 SHA와 SHA-256을 기록한다.
+게시 사전 점검에서 소유자·버전·비-yank 상태·아카이브 SHA-256을 함께 확인한다.
+새 세 패키지는 승인된 최종 소스 SHA에서 만든 아카이브를 의존 순서대로 게시한다.
+Cargo 격리 소비 검사와 실제 게시 후 공개 registry 소비 검사를 각각 기록한다.
+
+## 0.9.0 초회 게시 계약
 
 이 문서는 #8174의 확정된 MD01–MD09를 실행 가능한 계약으로 정리한다.
 본체의 준비 버전은 **0.9.0**, 최소 Rust는 **1.93.1**이다. 2026-11-08 메인테이너는
@@ -118,7 +137,7 @@ HEAD가 원장 source와 다르거나 dirty면 재포장한다. digest·version�
 
 ## 실제 게시 승인 뒤 수동 실행
 
-1. 0.9.0 최종 릴리즈 source SHA·14개 버전/digest·계정 권한과 실행 순서를 확정한다.
+1. 승인된 최종 릴리즈의 소스 SHA, 14개 패키지의 버전·해시, 계정 권한과 실행 순서를 확정한다.
    이번 릴리즈 범위에 포함된 수동 게시 단계이며, 기존 네 채널의 tag 자동화가 대신 실행하지 않는다.
    토큰 값은 명령 인자·문서·로그로 전달하지 않는다. 제한된 권한의
    Cargo credential provider/환경을 사용하며 스크립트로 credentials 파일을 읽어 출력하지 않는다.

@@ -187,7 +187,14 @@ export async function closeBrowser(browser) {
     }
     browser.disconnect();
   } else {
+    const child = browser.process?.();
     await browser.close();
+    // 종료된 검증 브라우저의 updater/crashpad가 상속한 stdio 때문에
+    // Puppeteer 로그 수집기가 Node를 계속 붙잡지 않도록 자체 파이프만 닫는다.
+    if (child && (child.exitCode !== null || child.signalCode !== null)) {
+      child.stdout?.destroy();
+      child.stderr?.destroy();
+    }
   }
 }
 
@@ -414,6 +421,42 @@ export function cropPngBuffer(buffer, { x = 0, y = 0, width, height }) {
     source.data.copy(cropped.data, targetStart, sourceStart, sourceStart + cropWidth * 4);
   }
   return PNG.sync.write(cropped);
+}
+
+// Keep the largest contiguous bands of residual ink so a failing page can be
+// inspected at document coordinates. Count only endpoints left by the matcher.
+function unmatchedInkBands(width, expected, actual, matchedActual, matchedExpected) {
+  const rows = new Map();
+  function count(indices, matches, field) {
+    for (let i = 0; i < indices.length; i++) {
+      if (matches[i] >= 0) continue;
+      const x = indices[i] % width;
+      const y = Math.floor(indices[i] / width);
+      const row = rows.get(y) ?? { top: y, bottom: y, left: x, right: x, expectedOnly: 0, actualOnly: 0 };
+      row.left = Math.min(row.left, x);
+      row.right = Math.max(row.right, x);
+      row[field]++;
+      rows.set(y, row);
+    }
+  }
+  count(expected, matchedActual, 'expectedOnly');
+  count(actual, matchedExpected, 'actualOnly');
+
+  const bands = [];
+  for (const row of [...rows.values()].sort((a, b) => a.top - b.top)) {
+    const last = bands.at(-1);
+    if (!last || row.top !== last.bottom + 1) {
+      bands.push(row);
+    } else {
+      last.bottom = row.bottom;
+      last.left = Math.min(last.left, row.left);
+      last.right = Math.max(last.right, row.right);
+      last.expectedOnly += row.expectedOnly;
+      last.actualOnly += row.actualOnly;
+    }
+  }
+  return bands.sort((a, b) => (b.expectedOnly + b.actualOnly) - (a.expectedOnly + a.actualOnly)
+    || a.top - b.top).slice(0, 8);
 }
 
 /** 두 PNG 버퍼를 exact/tolerant/raster-mask 기준으로 비교한다 */
@@ -755,6 +798,9 @@ export async function comparePngBuffers(expectedBuffer, actualBuffer, {
     inkMaskDiffPixels,
     inkMaskDiffRatio: rawInkMaskDiffRatio,
     rawInkMaskDiffPixels: inkMaskDiffPixels,
+    unmatchedInkBands: inkMaskDiffPixels > 0
+      ? unmatchedInkBands(width, expectedOnlyInk, actualOnlyInk, matchedActualByExpected, matchedExpectedByActual)
+      : [],
     rawInkMaskDiffRatio,
     nonInkDiffPixels,
     nonInkDiffRatio: rawNonInkDiffRatio,

@@ -2,6 +2,7 @@
 //! 주석 갱신: 2026-11-01T06:03:27+09:00; 직전 파일 커밋: 2026-10-25T22:58:32+09:00 (`3e02fe2749866a8453af3eb3901b9c1a674cccaf`).
 //! 입력·기준: `assets/font-rules/` 레지스트리와 합성 빈 문서.
 //! API·데이터 계약을 검사하며 화면 시각 일치율은 측정하지 않는다.
+//! 주석 갱신: 2026-11-10T07:21:00+09:00. #8856의 기록된 한양해서 메트릭 별칭을 포함한다.
 use std::collections::{BTreeMap, BTreeSet};
 
 use rhwp::document_core::DocumentCore;
@@ -148,8 +149,8 @@ fn sealed_v1_semantics_change_only_by_recorded_replacement() {
     let v2_rules = v2["rules"].as_array().expect("current v2 rules");
 
     assert_eq!(v1_rules.len(), 830);
-    assert_eq!(v2["summary"]["activeRuleCount"], 854);
-    assert_eq!(v2["summary"]["retiredRuleCount"], 8);
+    assert_eq!(v2["summary"]["activeRuleCount"], 856);
+    assert_eq!(v2["summary"]["retiredRuleCount"], 11);
 
     let mut expected_semantics: BTreeMap<_, _> = v1_rules
         .iter()
@@ -277,6 +278,14 @@ fn sealed_v1_semantics_change_only_by_recorded_replacement() {
             ),
             "rust-layout-name",
         ),
+        (
+            include_str!("../../assets/font-rules/changes/issue-8575-ygodic250-metric-name.json"),
+            "rust-layout-metric",
+        ),
+        (
+            include_str!("../../assets/font-rules/changes/issue-8856-hyhaeseo-metric-name.json"),
+            "rust-layout-metric",
+        ),
     ] {
         // 공개 프로그램 공급도 기록된 add-rule만 의미 비교에 반영한다.
         let addition: serde_json::Value =
@@ -306,13 +315,14 @@ fn sealed_v1_semantics_change_only_by_recorded_replacement() {
         }
     }
     // 정부상징 공급 교체는 각 투영에서 기존 두 규칙을 교체하고 두 별칭을 추가한다.
-    // 이후 한겨레결체 공급 별칭을 추가한 순서도 변경 기록과 같게 유지한다.
+    // 한겨레결체 별칭 추가와 바탕체·굴림체·D2Coding 공급 교체도 원장 순서로 재생한다.
     // 변경 기록과 활성·폐기 원장의 의미를 모두 비교하며 봉인 원본은 유지한다.
     for payload in [
         include_str!("../../assets/font-rules/changes/issue-8533-rokg-webfont.json"),
         include_str!("../../assets/font-rules/changes/issue-8533-rokg-canvaskit.json"),
         include_str!("../../assets/font-rules/changes/issue-1994-hankyoreh-webfont.json"),
         include_str!("../../assets/font-rules/changes/issue-1994-hankyoreh-canvaskit.json"),
+        include_str!("../../assets/font-rules/changes/issue-7688-batangche-canvaskit-supply.json"),
     ] {
         let change: serde_json::Value = serde_json::from_str(payload).unwrap();
         let projection = change["expectedDelta"]["projectionId"].as_str().unwrap();
@@ -328,6 +338,11 @@ fn sealed_v1_semantics_change_only_by_recorded_replacement() {
                         .find(|rule| rule["ruleId"] == old_id)
                         .unwrap();
                     assert_eq!(retired["status"], "retired");
+                    assert_eq!(retired["lifecycle"]["retiredBy"], change["changeSetId"]);
+                    assert_eq!(
+                        retired["lifecycle"]["successorRuleIds"],
+                        serde_json::json!([operation["replacementRule"]["ruleId"]])
+                    );
                     let mut historical = semantic_rule(retired, source_boundary(retired));
                     historical["status"] = "active".into();
                     assert_eq!(expected_semantics.remove(old_id), Some(historical));
@@ -624,7 +639,7 @@ fn canonical_layout_name_projection_reaches_public_trace() {
 fn canonical_layout_metric_projection_reaches_public_lookup() {
     let registry = registry();
     let rules = projection_rules(&registry, "rust-layout-metric");
-    assert_eq!(rules.len(), 71);
+    assert_eq!(rules.len(), 73);
 
     for rule in rules {
         let source = source_face(rule);
